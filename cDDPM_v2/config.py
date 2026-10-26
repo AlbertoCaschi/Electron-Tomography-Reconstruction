@@ -57,7 +57,10 @@ CONFIG = {
 
     "inference" : {
         "use_projector_guidance" : True,
-        "projector_guidance_lambda" : 0.5
+        "projector_guidance_lambda" : 0.5,
+        "sampler" : "ddim",
+        "ddim_steps" : 100,
+        "ddim_eta" : 0.0
     }
 }
 

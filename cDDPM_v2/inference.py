@@ -117,7 +117,6 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     # ==========================================
     # GPU-Native Uncertainty Map Computation
     # ==========================================
-    print("Computing Uncertainty Map on GPU...")
     # DEFINE THE TENSOR SINOGRAM (Shape: [1, 1, W, num_angles])
     sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
 
@@ -156,14 +155,14 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     
     print("Starting diffusion generation (may take a minute)...")
     with torch.no_grad():
-        x_reconstructed_tensor = diffusion.p_sample_loop(
-            unet, 
-            x_sirt_tensor,
-            acq_config_tensor,
+        x_reconstructed_tensor = diffusion.generate(
+            model=unet, 
+            x_sirt=x_sirt_tensor,
+            acq_config=acq_config_tensor,
+            uncertainty_map=uncertainty_tensor,
             true_sinogram=sinogram_compute_tensor if use_projector else None,
             physics_op=physics_operator if use_projector else None,
-            angles=acquisition_config if use_projector else None,
-            uncertainty_map=uncertainty_tensor
+            angles=acquisition_config if use_projector else None
         )
         
     # normalize back to visualize

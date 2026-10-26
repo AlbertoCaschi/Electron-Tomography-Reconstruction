@@ -10,7 +10,7 @@ def generate_acquisition_configs(
     tilt_bounds=CONFIG["acquisition"]["tilt_bounds"],
     proj_bounds=CONFIG["acquisition"]["projection_bounds"]
 ):
-    # Setup CSV headers: object_id, cfg_0, cfg_1, cfg_2, cfg_3, cfg_4
+    # CSV header: object_id, cfg_0, cfg_1, ...
     header = ["object_id"] + [f"cfg_{i}" for i in range(views_per_object)]
     
     # Ensure directory exists
@@ -23,13 +23,16 @@ def generate_acquisition_configs(
         for obj_idx in range(num_objects):
             cfgs = []
             
-            # Pure random sampling across all views based on the config bounds
+            # Random sampling across all views based on the config bounds
             for _ in range(views_per_object):
+                # random wedge (+-) in [tilt_bounds[0], tilt_bounds[1]]. E.g. +-10.67°
                 t_val = round(random.uniform(tilt_bounds[0], tilt_bounds[1]), 2)
+                # random number of projections in [proj_bounds[0], proj_bounds[1]]. E.g. 9
                 p_val = random.randint(proj_bounds[0], proj_bounds[1])
+                # string containing the config e.g. "10.67_9"
                 cfgs.append(f"{t_val}_{p_val}")
             
-            # Write to CSV
+            # Write each config of an object to a row of the CSV
             row = [f"sino_{obj_idx:04d}"] + cfgs
             writer.writerow(row)
             

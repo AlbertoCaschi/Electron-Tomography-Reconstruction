@@ -110,7 +110,7 @@ class PyTorchTomographyOperator:
     def _get_rotation_matrices(self, angles_deg, batch_size):
         """Generates batched affine rotation matrices."""
         # Convert to radians
-        angles_rad = angles_deg * (np.pi / 180.0)
+        angles_rad = -angles_deg * (np.pi / 180.0)
         
         cos_a = torch.cos(angles_rad)
         sin_a = torch.sin(angles_rad)

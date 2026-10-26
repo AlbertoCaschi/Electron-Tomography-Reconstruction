@@ -83,7 +83,6 @@ class GaussianDiffusion(nn.Module):
             alphas_cumprod = f_t / f_t[0]
             betas = 1.0 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
             betas = torch.clip(betas, 0.0001, 0.999)
-
         else:
             raise ValueError(f"Unknown diffusion schedule: {schedule}")
             
@@ -97,70 +96,52 @@ class GaussianDiffusion(nn.Module):
         
         self.register_buffer("sqrt_alphas_cumprod", torch.sqrt(alphas_cumprod))
         self.register_buffer("sqrt_one_minus_alphas_cumprod", torch.sqrt(1.0 - alphas_cumprod))
-        
         self.register_buffer("sqrt_recip_alphas", torch.sqrt(1.0 / alphas))
         
         posterior_variance = betas * (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod)
         self.register_buffer("posterior_variance", torch.clamp(posterior_variance, min=1e-20))
 
-        # Coefficients for posterior mean calculation
+        # Coefficients for posterior mean calculation (DDPM only)
         self.register_buffer("posterior_mean_coef1", betas * torch.sqrt(alphas_cumprod_prev) / (1.0 - alphas_cumprod))
         self.register_buffer("posterior_mean_coef2", (1.0 - alphas_cumprod_prev) * torch.sqrt(alphas) / (1.0 - alphas_cumprod))
 
     def q_sample(self, x_0, t, noise=None):
-        """
-        The Forward Process: Add noise to the clean image x_0 at timestep t.
-        """
+        """The Forward Process: Add noise to the clean image x_0 at timestep t."""
         if noise is None:
             noise = torch.randn_like(x_0)
             
         sqrt_alpha_bar_t = _extract(self.sqrt_alphas_cumprod, t, x_0.shape)
         sqrt_one_minus_alpha_bar_t = _extract(self.sqrt_one_minus_alphas_cumprod, t, x_0.shape)
         
-        x_t = sqrt_alpha_bar_t * x_0 + sqrt_one_minus_alpha_bar_t * noise
-        
-        return x_t
+        return sqrt_alpha_bar_t * x_0 + sqrt_one_minus_alpha_bar_t * noise
 
+    # ==========================================
+    # DDPM SAMPLING METHODS (Markovian)
+    # ==========================================
     @torch.no_grad()
     def p_sample(self, model, x_t, x_sirt, acq_config, t, t_index, uncertainty_map, true_sinogram=None, physics_op=None, angles=None, guidance_scale=2.0):
-        """
-        The Reverse Process (Single Step) using direct x_0 prediction.
-        """
-        # Conditional x_0 prediction
+        """Standard DDPM Single Reverse Step"""
         x_0_cond = model(x_t, x_sirt, uncertainty_map, t, acq_config)
 
         if guidance_scale > 1.0:
-            # Unconditional x_0 prediction (null condition)
             x_sirt_null = torch.full_like(x_sirt, -1.0)
             acq_config_null = torch.zeros_like(acq_config)
             x_unc_null = torch.full_like(uncertainty_map, -1.0)
 
             x_0_uncond = model(x_t, x_sirt_null, x_unc_null, t, acq_config_null)
-
-            # Apply Classifier-Free Guidance directly in image space
             x_0_pred = x_0_uncond + guidance_scale * (x_0_cond - x_0_uncond)
         else:
             x_0_pred = x_0_cond
         
-        # Clamp the predicted image directly
         x_0_pred = torch.clamp(x_0_pred, min=-1.0, max=1.0)
 
         if true_sinogram is not None and physics_op is not None and angles is not None:
-            x_0_pred = apply_projector_guidance(
-                x_0_pred, 
-                true_sinogram, 
-                physics_op, 
-                angles,
-                lambda_step=CONFIG["inference"]["projector_guidance_lambda"]
-            )
+            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=CONFIG["inference"]["projector_guidance_lambda"])
         
-        # Compute the posterior mean using the clamped x_0
         posterior_mean_coef1_t = _extract(self.posterior_mean_coef1, t, x_t.shape)
         posterior_mean_coef2_t = _extract(self.posterior_mean_coef2, t, x_t.shape)
-        
         model_mean = posterior_mean_coef1_t * x_0_pred + posterior_mean_coef2_t * x_t
         
-        # If we are at the very last step (t=0), return the mean
         if t_index == 0:
             return model_mean
         else:
@@ -168,31 +149,120 @@ class GaussianDiffusion(nn.Module):
             noise = torch.randn_like(x_t)
             return model_mean + torch.sqrt(posterior_variance_t) * noise
 
-
     @torch.no_grad()
-    def p_sample_loop(self, model, x_sirt, acq_config, uncertainty_map, true_sinogram=None, physics_op=None, angles=None, guidance_scale=CONFIG["training"]["guidance_scale"]):
-        """
-        The Complete Reverse Process: Generates a sample from pure noise.
-        """
+    def p_sample_loop(self, model, x_sirt, acq_config, uncertainty_map, true_sinogram=None, physics_op=None, angles=None, guidance_scale=1.5):
+        """Standard 1000-step DDPM Loop"""
         device = x_sirt.device
         b, c, h, w = x_sirt.shape
-        
         x_t = torch.randn((b, c, h, w), device=device)
         
         for i in reversed(range(self.num_timesteps)):
             t = torch.full((b,), i, device=device, dtype=torch.long)
             x_t = self.p_sample(
-                model=model, 
-                x_t=x_t, 
-                x_sirt=x_sirt, 
-                acq_config=acq_config, 
-                t=t, 
-                t_index=i, 
-                uncertainty_map=uncertainty_map,
-                true_sinogram=true_sinogram, 
-                physics_op=physics_op, 
-                angles=angles, 
-                guidance_scale=guidance_scale
+                model=model, x_t=x_t, x_sirt=x_sirt, acq_config=acq_config, t=t, t_index=i, 
+                uncertainty_map=uncertainty_map, true_sinogram=true_sinogram, physics_op=physics_op, 
+                angles=angles, guidance_scale=guidance_scale
             )
-
         return x_t
+
+    # ==========================================
+    # DDIM SAMPLING METHODS (Non-Markovian)
+    # ==========================================
+    @torch.no_grad()
+    def ddim_sample(self, model, x_t, x_sirt, acq_config, t, t_prev, uncertainty_map, true_sinogram=None, physics_op=None, angles=None, guidance_scale=2.0, eta=0.0):
+        """DDIM Single Step with step-skipping mathematics."""
+        # 1. CFG and x_0 Prediction
+        x_0_cond = model(x_t, x_sirt, uncertainty_map, t, acq_config)
+
+        if guidance_scale > 1.0:
+            x_sirt_null = torch.full_like(x_sirt, -1.0)
+            acq_config_null = torch.zeros_like(acq_config)
+            x_unc_null = torch.full_like(uncertainty_map, -1.0)
+            
+            x_0_uncond = model(x_t, x_sirt_null, x_unc_null, t, acq_config_null)
+            x_0_pred = x_0_uncond + guidance_scale * (x_0_cond - x_0_uncond)
+        else:
+            x_0_pred = x_0_cond
+            
+        x_0_pred = torch.clamp(x_0_pred, min=-1.0, max=1.0)
+        
+        # 2. Apply Physics Guidance
+        if true_sinogram is not None and physics_op is not None and angles is not None:
+            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=CONFIG["inference"]["projector_guidance_lambda"])
+            
+        # 3. Extract correct cumulative alpha products for step t and t_prev
+        alpha_bar_t = _extract(self.alphas_cumprod, t, x_t.shape)
+        if t_prev[0] >= 0:
+            alpha_bar_prev = _extract(self.alphas_cumprod, t_prev, x_t.shape)
+        else:
+            alpha_bar_prev = torch.ones_like(alpha_bar_t)
+            
+        # 4. Derive implied epsilon (since the model predicts x_0 directly)
+        eps_implied = (x_t - torch.sqrt(alpha_bar_t) * x_0_pred) / torch.sqrt(1.0 - alpha_bar_t)
+        
+        # 5. Calculate variance (sigma_t) driven by the eta hyperparameter
+        sigma_t = eta * torch.sqrt((1 - alpha_bar_prev) / (1 - alpha_bar_t)) * torch.sqrt(1 - (alpha_bar_t / alpha_bar_prev))
+        
+        # 6. Compute direction pointing to x_{t_prev}
+        dir_xt = torch.sqrt(1.0 - alpha_bar_prev - sigma_t**2) * eps_implied
+        
+        # 7. Add controlled variance
+        noise = torch.randn_like(x_t) if t_prev[0] >= 0 else torch.zeros_like(x_t)
+        
+        x_prev = torch.sqrt(alpha_bar_prev) * x_0_pred + dir_xt + sigma_t * noise
+        return x_prev
+
+    @torch.no_grad()
+    def ddim_sample_loop(self, model, x_sirt, acq_config, uncertainty_map, true_sinogram=None, physics_op=None, angles=None, guidance_scale=1.5, ddim_steps=50, eta=0.0):
+        """DDIM Loop for rapid generation by skipping timesteps."""
+        device = x_sirt.device
+        b, c, h, w = x_sirt.shape
+        
+        # Generate the sub-sequence of timesteps to sample
+        step_size = self.num_timesteps // ddim_steps
+        timesteps = list(range(0, self.num_timesteps, step_size))[::-1]
+        
+        x_t = torch.randn((b, c, h, w), device=device)
+        
+        for i, step in enumerate(timesteps):
+            t = torch.full((b,), step, device=device, dtype=torch.long)
+            
+            # Identify the next step to jump to (or -1 to signify completion)
+            prev_step = timesteps[i + 1] if i < len(timesteps) - 1 else -1
+            t_prev = torch.full((b,), prev_step, device=device, dtype=torch.long)
+            
+            x_t = self.ddim_sample(
+                model=model, x_t=x_t, x_sirt=x_sirt, acq_config=acq_config, 
+                t=t, t_prev=t_prev, uncertainty_map=uncertainty_map, 
+                true_sinogram=true_sinogram, physics_op=physics_op, angles=angles, 
+                guidance_scale=guidance_scale, eta=eta
+            )
+            
+        return x_t
+
+    # ==========================================
+    # UNIFIED GENERATOR
+    # ==========================================
+    @torch.no_grad()
+    def generate(self, model, x_sirt, acq_config, uncertainty_map, true_sinogram=None, physics_op=None, angles=None):
+        """
+        Unified sampling router. Reads the configuration and automatically 
+        delegates to either the DDPM or DDIM generation loops.
+        """
+        guidance_scale = CONFIG.get("training", {}).get("guidance_scale", 1.5)
+        inference_cfg = CONFIG.get("inference", {})
+        
+        sampler = inference_cfg.get("sampler", "ddpm")
+        
+        if sampler == "ddim":
+            ddim_steps = inference_cfg.get("ddim_steps", 50)
+            eta = inference_cfg.get("ddim_eta", 0.0)
+            return self.ddim_sample_loop(
+                model, x_sirt, acq_config, uncertainty_map, true_sinogram, physics_op, angles, 
+                guidance_scale, ddim_steps, eta
+            )
+        else:
+            return self.p_sample_loop(
+                model, x_sirt, acq_config, uncertainty_map, true_sinogram, physics_op, angles, 
+                guidance_scale
+            )

@@ -35,20 +35,23 @@ class TomographyDataset(Dataset):
             reader = csv.reader(f)
             next(reader)  # Skip header
             for row in reader:
-                all_configs.append(row[1:]) # Store the 5 config strings
+                all_configs.append(row[1:])
+                # saves all the configs in an array of the form:
+                # [ [cfg_1.1, cfg_1.2, cfg_1.3, ... ], ..., [cfg_200.1, ...], ...]
                 
         if len(all_files) != len(all_configs):
             raise ValueError("Mismatch between number of raw MRC files and CSV configuration rows.")
             
         # Train/validation split
         train_samples = config["data"].get("train_samples", 2000)
+        val_samples = config["data"].get("val_samples", 500)
         
         if self.mode == "train":
             self.file_paths = all_files[:train_samples]
             self.configs = all_configs[:train_samples]
         elif self.mode == "val":
-            self.file_paths = all_files[train_samples:]
-            self.configs = all_configs[train_samples:]
+            self.file_paths = all_files[train_samples:train_samples+val_samples]
+            self.configs = all_configs[train_samples:train_samples+val_samples]
         else:
             self.file_paths = all_files
             self.configs = all_configs
@@ -84,7 +87,7 @@ class TomographyDataset(Dataset):
         return img_scaled
 
     def _apply_spatial_augmentations(self, img_gt, img_cond, img_unc):
-        """Applies IDENTICAL 2D flips and 90-degree rotations to GT, Conditioning, and Uncertainty images."""
+        """Applies flips and 90-degree rotations to GT, Conditioning, and Uncertainty images."""
         if self.mode != "train":
             return img_gt, img_cond, img_unc
             
@@ -104,7 +107,7 @@ class TomographyDataset(Dataset):
         actual_file_idx = idx // self.views_per_object
         view_idx = idx % self.views_per_object
         
-        # Load raw sinogram to compute pristine Ground Truth
+        # Load raw sinogram to compute GT using FBP
         file_path = self.file_paths[actual_file_idx]
         with mrcfile.open(file_path, permissive=True) as mrc:
             raw_sinogram = np.squeeze(mrc.data).astype(np.float32).copy()

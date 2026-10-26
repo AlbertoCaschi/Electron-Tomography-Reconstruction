@@ -19,10 +19,10 @@ def get_device():
     return torch.device("cpu")
 
 def generate_limited_sirt_dataset(
-    input_dir=CONFIG["data"]["dataset_path"], 
-    sirt_output_dir="./cDDPM_v2/dataset/SIRT_dataset",
-    csv_path="./cDDPM_v2/dataset/sirt_configurations.csv",
-    iterations=CONFIG["physics"]["SIRT_iterations"]
+    input_dir=CONFIG["data"]["dataset_path"], # complete sinograms folder
+    sirt_output_dir="./cDDPM_v2/dataset/SIRT_dataset", # output incomplete SIRT dataset
+    csv_path="./cDDPM_v2/dataset/sirt_configurations.csv", # path of the CSV containing the data configs
+    iterations=CONFIG["physics"]["SIRT_iterations"] # number of SIRT iterations
 ):
     os.makedirs(sirt_output_dir, exist_ok=True)
     
@@ -32,37 +32,44 @@ def generate_limited_sirt_dataset(
     # Initialize the new GPU-native physics operator
     physics_operator = PyTorchTomographyOperator(CONFIG["physics"]["detector_pixels"], device)
     
-    raw_start, raw_end, raw_step = CONFIG["physics"]["raw_angles"]
-    raw_angles = np.arange(raw_start, raw_end + raw_step, raw_step)
-    target_h, target_w = CONFIG["data"]["image_dims"]
+    raw_start, raw_end, raw_step = CONFIG["physics"]["raw_angles"] # in this context: -90 +90 1
+    raw_angles = np.arange(raw_start, raw_end + raw_step, raw_step) # e.g. -90 -89 ... 89 90
+    target_h, target_w = CONFIG["data"]["image_dims"] # padded image dimensions
     
     configs = []
     with open(csv_path, mode='r') as f:
         reader = csv.reader(f)
         next(reader)  # Skip header
         for row in reader:
-            configs.append(row[1:])  
-            
+            # saves all the configs in an array of the form:
+            # [ [cfg_1.1, cfg_1.2, cfg_1.3, ... ], ..., [cfg_200.1, ...], ...]
+            configs.append(row[1:])
+
+    # list of all mrc paths sorted:
+    # [synthetic_sino_0000.mrc, synthetic_sino_0001.mrc, ...]        
     mrc_files = sorted(glob.glob(os.path.join(input_dir, "*.mrc")))
     
     if len(mrc_files) != len(configs):
         print(f"Warning: Found {len(mrc_files)} MRC files but {len(configs)} CSV rows.")
-    
+
+    # let's consider one object at a time
     for idx, file_path in tqdm(enumerate(mrc_files), total=len(mrc_files), desc=f"Generating SIRT & Uncertainty map files"):
         filename = os.path.basename(file_path)
         base_name = filename.replace('.mrc', '')
         cfgs = configs[idx]
         
-        # Load raw sinogram
+        # Load raw sinogram as a numpy array
         with mrcfile.open(file_path, permissive=True) as mrc:
             raw_sinogram = np.squeeze(mrc.data).astype(np.float32).copy()
-            
+
+        # The final sinogram will have shape [detector_pixels (column), angles (row)]    
         if raw_sinogram.shape[0] == len(raw_angles):
             raw_sinogram = raw_sinogram.T
             
-        num_angles = raw_sinogram.shape[1]
+        num_angles = raw_sinogram.shape[1] # 181
         if len(raw_angles) != num_angles:
-            raw_angles = np.linspace(raw_start, raw_end, num_angles)
+            print(f"The specified number of angles in CONFIG is different from the actual data")
+            # raw_angles = np.linspace(raw_start, raw_end, num_angles)
             
         # Convert to Tensor (B, C, W, num_angles) for PyTorch FBP
         raw_sino_tensor = torch.from_numpy(raw_sinogram).unsqueeze(0).unsqueeze(0).to(device)
@@ -76,9 +83,11 @@ def generate_limited_sirt_dataset(
         
         pad_h = max(0, target_h - x_0_np.shape[0])
         pad_w = max(0, target_w - x_0_np.shape[1])
+        if pad_h != 4 or pad_w != 4:
+            print("Raw data shape different from expected")
         pad_top, pad_left = pad_h // 2, pad_w // 2
         
-        # Padded border now perfectly matches the clamped background
+        # padded image with values of 0
         x_0_padded = np.pad(
             x_0_np, 
             ((pad_top, pad_h - pad_top), (pad_left, pad_w - pad_left)), 
@@ -87,54 +96,54 @@ def generate_limited_sirt_dataset(
         )
         
         threshold = CONFIG["data"]["noise_threshold"]
+        # The final image will have values in [0,1]
         x_0_normalized = (x_0_padded - x_0_padded.min()) / (x_0_padded.max() - x_0_padded.min() + 1e-8)
+        # Brings to 0.0 values below the threshold
         x_0_standardized = np.where(x_0_normalized < threshold, 0.0, x_0_normalized)
         
         # Convert the clean, thresholded [0, 1] GT back to a GPU Tensor
         x_0_standardized_tensor = torch.from_numpy(x_0_standardized).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
         
-        # Generate the limited-angle SIRT reconstructions and Uncertainty Maps
+        # Generate the limited-angle SIRT reconstructions and Uncertainty Maps from the CSV data
         for cfg_idx, cfg_str in enumerate(cfgs):
             max_tilt, num_proj = map(float, cfg_str.split('_'))
             num_proj = int(num_proj)
             
-            # Using linspace for absolute number of projections
+            # Creates the exact array with the angle of each projection e.g. [-60, -57, ..., 60]
             angles_deg = np.linspace(-max_tilt, max_tilt, num_proj)
             
-            # --- A. Forward Project on GPU ---
+            # Forward Project on GPU
             limited_sinogram = radon(x_0_standardized, theta=angles_deg, circle=True)
             
-            # --- B. SIRT (SART) Reconstruction on CPU (skimage) ---
+            ## Compute SIRT Reconstruction
             reconstruction = None
             for _ in range(iterations):
                 reconstruction = iradon_sart(limited_sinogram, theta=angles_deg, image=reconstruction)
                 
-            # --- C. Uncertainty Map Generation on CPU (skimage) ---
+            ## Compute the uncertainty map
             b_maps = []
             for i in range(num_proj):
                 angle = np.array([angles_deg[i]])
                 sino_slice = limited_sinogram[:, i:i+1]
-                # Raw unfiltered back-projection
+                # Raw unfiltered back projection of a single projection
                 b_i = iradon(sino_slice, theta=angle, circle=True, filter_name=None)
                 b_maps.append(b_i)
                 
-            # Stack and compute variance entirely on GPU
-            b_maps_tensor = torch.cat(b_maps, dim=0) # Shape: (num_proj, 1, H, W)
-            variance_map_tensor = torch.var(b_maps_tensor, dim=0, keepdim=True)
+            # Stack and compute variance
+            b_maps = np.stack(b_maps, axis=0)
+            variance_map = np.var(b_maps, axis=0)
             
-            # Bring variance map to numpy for normalization and cropping
-            variance_map = variance_map_tensor.squeeze().cpu().numpy()
-            
-            # Dynamically min-max normalize the variance to [0, 1]
+            # normalize the variance to [0, 1]
             var_min, var_max = variance_map.min(), variance_map.max()
             if var_max - var_min > 1e-8:
                 u_map = (variance_map - var_min) / (var_max - var_min)
             else:
                 u_map = np.zeros_like(variance_map)
                 
-            # --- D. Crop both back to target dimensions ---
+            # crop to target dims
             H, W = reconstruction.shape
             if H > target_h or W > target_w:
+                print(f"SIRT reconstruction dimensions different from expected: {H}, {W} instead of {target_h}, {target_w}")
                 start_y = (H - target_h) // 2
                 start_x = (W - target_w) // 2
                 reconstruction = reconstruction[start_y:start_y+target_h, start_x:start_x+target_w]
