@@ -9,42 +9,60 @@ from cDDPM_v2.config import CONFIG
 def apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=0.1):
     """
     Enforces measurement consistency strictly on the measured angles Theta_measured
-    using fully batched, GPU-native PyTorch operations.
+    using fully batched, GPU-native PyTorch operations OR CPU-bound skimage operations.
     """
     target_h, target_w = x_0_pred.shape[2], x_0_pred.shape[3]
-    
-    # Bring prediction to [0, 1] range natively on GPU
     x_0_tensor = (x_0_pred + 1.0) / 2.0
+    device = x_0_tensor.device
 
-    # Forward project only on the measured angles (GPU native)
-    sim_sinogram = physics_op.forward_project(x_0_tensor, angles)
+    if hasattr(physics_op, 'device'):
+        sim_sinogram = physics_op.forward_project(x_0_tensor, angles)
+        error_sinogram = true_sinogram - sim_sinogram
+        error_img_padded = physics_op.back_project(error_sinogram, angles)
+        
+        B, C, H, W = error_img_padded.shape
+        if H > target_h or W > target_w:
+            start_y, start_x = (H - target_h) // 2, (W - target_w) // 2
+            error_img = error_img_padded[:, :, start_y:start_y+target_h, start_x:start_x+target_w]
+        else:
+            error_img = error_img_padded
 
-    # Residual error in Radon space: y_measured - A(x_0)
-    error_sinogram = true_sinogram - sim_sinogram
-    
-    # Transpose operation: A^T(error) (GPU native)
-    error_img_padded = physics_op.back_project(error_sinogram, angles)
-    
-    # Crop back to target dimensions across the batch
-    B, C, H, W = error_img_padded.shape
-    if H > target_h or W > target_w:
-        start_y = (H - target_h) // 2
-        start_x = (W - target_w) // 2
-        error_img = error_img_padded[:, :, start_y:start_y+target_h, start_x:start_x+target_w]
+        error_img = error_img / len(angles)
+        x_0_projected = torch.clamp(x_0_tensor + (lambda_step * error_img), 0.0, 1.0)
+        
     else:
-        error_img = error_img_padded
+        # CPU skimage Path
+        batch_size = x_0_tensor.shape[0]
+        updated_batch = []
+        
+        for b in range(batch_size):
+            x_0_np = x_0_tensor[b].squeeze().cpu().numpy()
+            sim_sinogram = physics_op.forward_project(x_0_np, angles)
+            
+            # Format ground truth target for numpy subtraction
+            if torch.is_tensor(true_sinogram):
+                ts_np = true_sinogram[b].squeeze().cpu().numpy()
+            else:
+                ts_np = true_sinogram if true_sinogram.ndim == 2 else true_sinogram[b].squeeze()
+            
+            error_sinogram = ts_np - sim_sinogram
+            error_img_padded = physics_op.back_project(error_sinogram, angles)
+            
+            H, W = error_img_padded.shape
+            if H > target_h or W > target_w:
+                start_y, start_x = (H - target_h) // 2, (W - target_w) // 2
+                error_img = error_img_padded[start_y:start_y+target_h, start_x:start_x+target_w]
+            else:
+                error_img = error_img_padded
+                
+            error_img = error_img / len(angles)
+            x_0_projected_np = np.clip(x_0_np + (lambda_step * error_img), 0.0, 1.0)
+            updated_batch.append(torch.from_numpy(x_0_projected_np).unsqueeze(0).unsqueeze(0))
+            
+        x_0_projected = torch.cat(updated_batch, dim=0).to(device)
 
-    # Normalize the backprojection gradient by the number of measured angles
-    # to maintain stable step sizes
-    error_img = error_img / len(angles)
-
-    # Gradient update on measured angles: x_0 <- x_0 + lambda * A^T(y - A x_0)
-    x_0_projected = x_0_tensor + (lambda_step * error_img)
-    x_0_projected = torch.clamp(x_0_projected, 0.0, 1.0)
-    
     # Convert back to [-1, 1] scale for DDPM
     x_0_updated = (x_0_projected * 2.0) - 1.0
-    
     return x_0_updated.to(dtype=torch.float32)
 
 
@@ -261,7 +279,7 @@ class GaussianDiffusion(nn.Module):
                 model, x_sirt, acq_config, uncertainty_map, true_sinogram, physics_op, angles, 
                 guidance_scale, ddim_steps, eta
             )
-        else:
+        elif sampler == "ddpm":
             return self.p_sample_loop(
                 model, x_sirt, acq_config, uncertainty_map, true_sinogram, physics_op, angles, 
                 guidance_scale

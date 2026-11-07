@@ -32,6 +32,7 @@ spaces
 streamlit
 sympy
 tifffile
+torchskradon
 torchvision
 tqdm
 typing_extensions

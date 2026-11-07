@@ -3,6 +3,8 @@ import csv
 import torch
 import matplotlib.pyplot as plt
 
+from cDDPM_v2.config import CONFIG
+
 def plot_training_curves(csv_path):
     """
     Reads the training log CSV and plots the Train and Validation losses.
@@ -89,7 +91,7 @@ def save_reconstruction_progress(unet, diffusion, x_0, x_sirt, x_unc, acq_config
         x_sirt_dev, 
         acq_config_dev, 
         uncertainty_map=x_unc_dev,
-        guidance_scale=1.0
+        guidance_scale=CONFIG["training"]["guidance_scale"]
     )
     
     # Unnormalize back to [0, 1] and convert to numpy

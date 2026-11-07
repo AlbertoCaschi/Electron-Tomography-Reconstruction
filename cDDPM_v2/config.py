@@ -10,9 +10,11 @@ CONFIG = {
     },
 
     "acquisition": {
-        "tilt_bounds": (15, 50),                            # sample a max tilt between +/- 20 and 50
+        "tilt_bounds": (8, 40),                             # sample a max tilt between +/- 8 and 40
         "projection_bounds": (4, 20),                       # sample between 8 and 20 total views
-        "views_per_object": 8                               # the model is trained on each object 2 times per epoch (with different configurations)
+        "max_step": 10,                                     # at least one projection each 10 degrees
+        "min_step": 2,                                      # at most one projection each 2 degrees
+        "views_per_object": 8                               # the model is trained on each object 8 times per epoch (with different configurations)
     },
 
     "physics": {
@@ -20,7 +22,8 @@ CONFIG = {
         "geometry_type": "parallel",                        # standard 2D ET
         "backend": "skimage",           
         "raw_angles" : (-90, 90, 1),                        # sinogram angles and step
-        "SIRT_iterations" : 15
+        "SIRT_iterations" : 15,
+        "use_gpu" : False
     },          
 
     "model": {          
@@ -56,10 +59,10 @@ CONFIG = {
     },
 
     "inference" : {
-        "use_projector_guidance" : True,
+        "use_projector_guidance" : False,
         "projector_guidance_lambda" : 0.5,
-        "sampler" : "ddim",
-        "ddim_steps" : 100,
+        "sampler" : "ddim", #ddpm
+        "ddim_steps" : 50,
         "ddim_eta" : 0.0
     }
 }

@@ -8,7 +8,7 @@ from skimage.transform import radon, iradon, iradon_sart
 from tqdm import tqdm
 
 from cDDPM_v2.config import CONFIG
-from cDDPM_v2.physics.operators import PyTorchTomographyOperator
+from cDDPM_v2.physics.operators import PyTorchTomographyOperator, TomographyOperator
 
 def get_device():
     """Returns the optimal available PyTorch device."""
@@ -29,8 +29,13 @@ def generate_limited_sirt_dataset(
     device = get_device()
     print(f"Generating dataset using device: {device}")
     
-    # Initialize the new GPU-native physics operator
-    physics_operator = PyTorchTomographyOperator(CONFIG["physics"]["detector_pixels"], device)
+    use_gpu = CONFIG["physics"].get("use_gpu", False)
+    
+    # Initialize the new GPU-native physics operator or CPU operator based on config
+    if use_gpu:
+        physics_operator = PyTorchTomographyOperator(CONFIG["physics"]["detector_pixels"], device)
+    else:
+        physics_operator = TomographyOperator(CONFIG["physics"])
     
     raw_start, raw_end, raw_step = CONFIG["physics"]["raw_angles"] # in this context: -90 +90 1
     raw_angles = np.arange(raw_start, raw_end + raw_step, raw_step) # e.g. -90 -89 ... 89 90
@@ -69,21 +74,26 @@ def generate_limited_sirt_dataset(
         num_angles = raw_sinogram.shape[1] # 181
         if len(raw_angles) != num_angles:
             print(f"The specified number of angles in CONFIG is different from the actual data")
-            # raw_angles = np.linspace(raw_start, raw_end, num_angles)
+            raw_angles = np.linspace(raw_start, raw_end, num_angles)
             
-        # Convert to Tensor (B, C, W, num_angles) for PyTorch FBP
-        raw_sino_tensor = torch.from_numpy(raw_sinogram).unsqueeze(0).unsqueeze(0).to(device)
-        
-        # Ground Truth FBP natively on GPU
-        x_0_tensor = physics_operator.filtered_back_project(raw_sino_tensor, raw_angles)
-        
-        # Drop back to numpy for padding and thresholding
-        x_0_np = x_0_tensor.squeeze().cpu().numpy()
+        if use_gpu:
+            # Convert to Tensor (B, C, W, num_angles) for PyTorch FBP
+            raw_sino_tensor = torch.from_numpy(raw_sinogram).unsqueeze(0).unsqueeze(0).to(device)
+            
+            # Ground Truth FBP natively on GPU
+            x_0_tensor = physics_operator.filtered_back_project(raw_sino_tensor, raw_angles)
+            
+            # Drop back to numpy for padding and thresholding
+            x_0_np = x_0_tensor.squeeze().cpu().numpy()
+        else:
+            # Ground Truth FBP natively on CPU
+            x_0_np = physics_operator.filtered_back_project(raw_sinogram, raw_angles)
+            
         x_0_np = np.clip(x_0_np, a_min=0.0, a_max=None)
         
         pad_h = max(0, target_h - x_0_np.shape[0])
         pad_w = max(0, target_w - x_0_np.shape[1])
-        if pad_h != 4 or pad_w != 4:
+        if pad_h != 6 or pad_w != 6:
             print("Raw data shape different from expected")
         pad_top, pad_left = pad_h // 2, pad_w // 2
         
@@ -101,8 +111,9 @@ def generate_limited_sirt_dataset(
         # Brings to 0.0 values below the threshold
         x_0_standardized = np.where(x_0_normalized < threshold, 0.0, x_0_normalized)
         
-        # Convert the clean, thresholded [0, 1] GT back to a GPU Tensor
-        x_0_standardized_tensor = torch.from_numpy(x_0_standardized).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
+        if use_gpu:
+            # Convert the clean, thresholded [0, 1] GT back to a GPU Tensor
+            x_0_standardized_tensor = torch.from_numpy(x_0_standardized).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
         
         # Generate the limited-angle SIRT reconstructions and Uncertainty Maps from the CSV data
         for cfg_idx, cfg_str in enumerate(cfgs):
@@ -113,7 +124,11 @@ def generate_limited_sirt_dataset(
             angles_deg = np.linspace(-max_tilt, max_tilt, num_proj)
             
             # Forward Project on GPU
-            limited_sinogram = radon(x_0_standardized, theta=angles_deg, circle=True)
+            if use_gpu:
+                limited_sinogram_tensor = physics_operator.forward_project(x_0_standardized_tensor, angles_deg)
+                limited_sinogram = limited_sinogram_tensor.squeeze().cpu().numpy()
+            else:
+                limited_sinogram = physics_operator.forward_project(x_0_standardized, angles_deg)
             
             ## Compute SIRT Reconstruction
             reconstruction = None
@@ -122,16 +137,30 @@ def generate_limited_sirt_dataset(
                 
             ## Compute the uncertainty map
             b_maps = []
-            for i in range(num_proj):
-                angle = np.array([angles_deg[i]])
-                sino_slice = limited_sinogram[:, i:i+1]
-                # Raw unfiltered back projection of a single projection
-                b_i = iradon(sino_slice, theta=angle, circle=True, filter_name=None)
-                b_maps.append(b_i)
-                
-            # Stack and compute variance
-            b_maps = np.stack(b_maps, axis=0)
-            variance_map = np.var(b_maps, axis=0)
+            
+            if use_gpu:
+                for i in range(num_proj):
+                    angle = torch.tensor([angles_deg[i]], device=device, dtype=torch.float32)
+                    sino_slice = limited_sinogram_tensor[:, :, :, i:i+1]
+                    # Raw unfiltered back projection of a single projection
+                    b_i = physics_operator.back_project(sino_slice, angle)
+                    b_maps.append(b_i)
+                    
+                # Stack and compute variance
+                b_maps_tensor = torch.cat(b_maps, dim=0)
+                variance_map_tensor = torch.var(b_maps_tensor, dim=0, keepdim=True)
+                variance_map = variance_map_tensor.squeeze().cpu().numpy()
+            else:
+                for i in range(num_proj):
+                    angle = np.array([angles_deg[i]])
+                    sino_slice = limited_sinogram[:, i:i+1]
+                    # Raw unfiltered back projection of a single projection
+                    b_i = physics_operator.back_project(sino_slice, angle)
+                    b_maps.append(b_i)
+                    
+                # Stack and compute variance
+                b_maps = np.stack(b_maps, axis=0)
+                variance_map = np.var(b_maps, axis=0)
             
             # normalize the variance to [0, 1]
             var_min, var_max = variance_map.min(), variance_map.max()
