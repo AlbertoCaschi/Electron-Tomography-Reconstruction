@@ -26,10 +26,15 @@ def generate_limited_sirt_dataset(
 ):
     os.makedirs(sirt_output_dir, exist_ok=True)
     
-    device = get_device()
-    print(f"Generating dataset using device: {device}")
-    
     use_gpu = CONFIG["physics"].get("use_gpu", False)
+    
+    # Force CPU device if use_gpu is False, otherwise get the best available GPU
+    if use_gpu:
+        device = get_device()
+    else:
+        device = torch.device("cpu")
+        
+    print(f"Generating dataset using device: {device}")
     
     # Initialize the new GPU-native physics operator or CPU operator based on config
     if use_gpu:
@@ -133,23 +138,40 @@ def generate_limited_sirt_dataset(
             ## Compute SIRT Reconstruction
             reconstruction = None
             for _ in range(iterations):
+                # Note: iradon_sart is a CPU scikit-image function. 
+                # This will always be a CPU bottleneck unless a custom PyTorch SART is written.
                 reconstruction = iradon_sart(limited_sinogram, theta=angles_deg, image=reconstruction)
                 
             ## Compute the uncertainty map
             b_maps = []
             
             if use_gpu:
+                # OPTIMIZATION: Move the angles tensor to the GPU ONCE, outside the loop
+                angles_tensor = torch.tensor(angles_deg, device=device, dtype=torch.float32)
+                
                 for i in range(num_proj):
-                    angle = torch.tensor([angles_deg[i]], device=device, dtype=torch.float32)
+                    # Slice directly from the pre-allocated GPU tensor, zero CPU/GPU syncs
+                    angle = angles_tensor[i:i+1]
                     sino_slice = limited_sinogram_tensor[:, :, :, i:i+1]
+                    
                     # Raw unfiltered back projection of a single projection
                     b_i = physics_operator.back_project(sino_slice, angle)
                     b_maps.append(b_i)
                     
-                # Stack and compute variance
+                # Stack and compute variance entirely on GPU
                 b_maps_tensor = torch.cat(b_maps, dim=0)
                 variance_map_tensor = torch.var(b_maps_tensor, dim=0, keepdim=True)
-                variance_map = variance_map_tensor.squeeze().cpu().numpy()
+                
+                # Normalize the variance to [0, 1] on the GPU before CPU transfer
+                var_min = variance_map_tensor.min()
+                var_max = variance_map_tensor.max()
+                if var_max - var_min > 1e-8:
+                    u_map_tensor = (variance_map_tensor - var_min) / (var_max - var_min)
+                else:
+                    u_map_tensor = torch.zeros_like(variance_map_tensor)
+                    
+                u_map = u_map_tensor.squeeze().cpu().numpy()
+                
             else:
                 for i in range(num_proj):
                     angle = np.array([angles_deg[i]])
@@ -162,12 +184,12 @@ def generate_limited_sirt_dataset(
                 b_maps = np.stack(b_maps, axis=0)
                 variance_map = np.var(b_maps, axis=0)
             
-            # normalize the variance to [0, 1]
-            var_min, var_max = variance_map.min(), variance_map.max()
-            if var_max - var_min > 1e-8:
-                u_map = (variance_map - var_min) / (var_max - var_min)
-            else:
-                u_map = np.zeros_like(variance_map)
+                # normalize the variance to [0, 1]
+                var_min, var_max = variance_map.min(), variance_map.max()
+                if var_max - var_min > 1e-8:
+                    u_map = (variance_map - var_min) / (var_max - var_min)
+                else:
+                    u_map = np.zeros_like(variance_map)
                 
             # crop to target dims
             H, W = reconstruction.shape

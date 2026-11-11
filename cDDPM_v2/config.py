@@ -23,7 +23,7 @@ CONFIG = {
         "backend": "skimage",           
         "raw_angles" : (-90, 90, 1),                        # sinogram angles and step
         "SIRT_iterations" : 15,
-        "use_gpu" : False
+        "use_gpu" : True
     },          
 
     "model": {          
