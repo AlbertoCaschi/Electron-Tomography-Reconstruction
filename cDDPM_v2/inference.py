@@ -3,10 +3,11 @@ import torch
 import numpy as np
 import matplotlib.pyplot as plt
 import mrcfile
+import time
 from PIL import Image
 from skimage.transform import radon, iradon_sart
 
-from cDDPM_v2.config import CONFIG
+from cDDPM_v2.config import CONFIG, get_ablation_config
 from cDDPM_v2.physics.operators import TomographyOperator, PyTorchTomographyOperator
 from cDDPM_v2.models.unet import ConditionalUNet
 from cDDPM_v2.models.diffusion import GaussianDiffusion
@@ -91,62 +92,83 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
         x_0_padded = np.zeros_like(x_0_padded)
 
     x_0_padded = np.where(x_0_padded < CONFIG["data"]["noise_threshold"], 0.0, x_0_padded)
+
+    abl = get_ablation_config(CONFIG)
+    cond_type = abl["conditioning_type"]
     
     # Forward project for conditioning
     sinogram_compute_np = radon(x_0_padded, theta=acquisition_config, circle=True)
 
-    iterations = CONFIG["physics"]["SIRT_iterations"]
-    print(f"Generating SIRT condition {iterations}...")
-    x_sirt_np = None
-    for _ in range(iterations):
-        x_sirt_np = iradon_sart(sinogram_compute_np, theta=acquisition_config, image=x_sirt_np)
-        
-    x_sirt_np = center_crop(x_sirt_np, target_h, target_w)
-    x_sirt_np = np.ascontiguousarray(x_sirt_np, dtype=np.float32)
-    x_sirt_tensor = torch.from_numpy(normalize_to_ddpm_range(x_sirt_np)).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
+    if cond_type == "fbp":
+        print("Generating FBP condition...")
+        if use_gpu:
+            sino_t = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
+            x_cond_np = physics_operator.filtered_back_project(sino_t, acquisition_config).squeeze().cpu().numpy()
+        else:
+            x_cond_np = physics_operator.filtered_back_project(sinogram_compute_np, acquisition_config)
+        x_cond_np = np.clip(x_cond_np, a_min=0.0, a_max=None)
+    else:
+        iterations = CONFIG["physics"]["SIRT_iterations"]
+        print(f"Generating SIRT condition ({iterations} iterations)...")
+        x_cond_np = None
+        for _ in range(iterations):
+            x_cond_np = iradon_sart(sinogram_compute_np, theta=acquisition_config, image=x_cond_np)
+
+    x_cond_np = center_crop(x_cond_np, target_h, target_w)
+    x_cond_np = np.ascontiguousarray(x_cond_np, dtype=np.float32)
+    x_sirt_tensor = torch.from_numpy(normalize_to_ddpm_range(x_cond_np)).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
     
     current_max_tilt = np.abs(acquisition_config).max()
     num_projections = len(acquisition_config)
     acq_config_tensor = torch.tensor([current_max_tilt, num_projections], dtype=torch.float32).unsqueeze(0).to(device)
 
-    # Uncertainty Map
-    if use_gpu:
-        sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
-        b_maps = []
-        for i in range(num_projections):
-            angle = torch.tensor([acquisition_config[i]], device=device, dtype=torch.float32)
-            sino_slice = sinogram_compute_tensor[:, :, :, i:i+1] 
-            b_i = physics_operator.back_project(sino_slice, angle)
-            H_b, W_b = b_i.shape[2], b_i.shape[3]
-            if H_b > target_h or W_b > target_w:
-                sy, sx = (H_b - target_h) // 2, (W_b - target_w) // 2
-                b_i = b_i[:, :, sy:sy+target_h, sx:sx+target_w]
-            b_maps.append(b_i)
-            
-        b_maps_tensor = torch.cat(b_maps, dim=0)
-        variance_map = torch.var(b_maps_tensor, dim=0, keepdim=True)
-        var_min, var_max = variance_map.min(), variance_map.max()
-        u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else torch.zeros_like(variance_map)
-        uncertainty_tensor = (u_map * 2.0) - 1.0 
-        true_sinogram_pass = sinogram_compute_tensor
-        
-    else:
-        b_maps = []
-        for i in range(num_projections):
-            angle = np.array([acquisition_config[i]])
-            sino_slice = sinogram_compute_np[:, i:i+1] 
-            b_i = physics_operator.back_project(sino_slice, angle)
-            b_i = center_crop(b_i, target_h, target_w)
-            b_maps.append(b_i)
-            
-        b_maps_np = np.stack(b_maps, axis=0)
-        variance_map = np.var(b_maps_np, axis=0)
-        var_min, var_max = variance_map.min(), variance_map.max()
-        u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else np.zeros_like(variance_map)
-        uncertainty_tensor = torch.from_numpy((u_map * 2.0) - 1.0).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
-        true_sinogram_pass = sinogram_compute_np
+    true_sinogram_pass = (
+        torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
+        if use_gpu else sinogram_compute_np
+    )
 
-    use_projector = CONFIG["inference"]["use_projector_guidance"]
+    # Uncertainty Map
+    if abl["use_uncertainty_map"]:
+        if use_gpu:
+            sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
+            b_maps = []
+            for i in range(num_projections):
+                angle = torch.tensor([acquisition_config[i]], device=device, dtype=torch.float32)
+                sino_slice = sinogram_compute_tensor[:, :, :, i:i+1] 
+                b_i = physics_operator.back_project(sino_slice, angle)
+                H_b, W_b = b_i.shape[2], b_i.shape[3]
+                if H_b > target_h or W_b > target_w:
+                    sy, sx = (H_b - target_h) // 2, (W_b - target_w) // 2
+                    b_i = b_i[:, :, sy:sy+target_h, sx:sx+target_w]
+                b_maps.append(b_i)
+                
+            b_maps_tensor = torch.cat(b_maps, dim=0)
+            variance_map = torch.var(b_maps_tensor, dim=0, keepdim=True)
+            var_min, var_max = variance_map.min(), variance_map.max()
+            u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else torch.zeros_like(variance_map)
+            uncertainty_tensor = (u_map * 2.0) - 1.0 
+            true_sinogram_pass = sinogram_compute_tensor
+        else:
+            b_maps = []
+            for i in range(num_projections):
+                angle = np.array([acquisition_config[i]])
+                sino_slice = sinogram_compute_np[:, i:i+1] 
+                b_i = physics_operator.back_project(sino_slice, angle)
+                b_i = center_crop(b_i, target_h, target_w)
+                b_maps.append(b_i)
+                
+            b_maps_np = np.stack(b_maps, axis=0)
+            variance_map = np.var(b_maps_np, axis=0)
+            var_min, var_max = variance_map.min(), variance_map.max()
+            u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else np.zeros_like(variance_map)
+            uncertainty_tensor = torch.from_numpy((u_map * 2.0) - 1.0).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
+            true_sinogram_pass = sinogram_compute_np
+
+    else:
+        # Dummy tensor
+        uncertainty_tensor = torch.zeros_like(x_sirt_tensor)
+
+    use_projector = abl["projector_guidance_lambda"] > 0.0
     
     print("Starting diffusion generation (may take a minute)...")
     with torch.no_grad():
@@ -178,7 +200,8 @@ def plot_results(x_0_padded, sinogram, x_sirt_vis, x_recon_vis, max_angle, save_
     axes[1].axis('off')
     
     axes[2].imshow(x_sirt_vis, cmap='gray')
-    axes[2].set_title("Conditioning SIRT\n")
+    cond_label = get_ablation_config(CONFIG)["conditioning_type"].upper()
+    axes[2].set_title(f"Conditioning {cond_label}\n")
     axes[2].axis('off')
     
     axes[3].imshow(x_recon_vis, cmap='gray')
@@ -207,10 +230,16 @@ def run_inference(checkpoint_path, test_file, acquisition_config):
     unet.load_state_dict(checkpoint['model_state_dict'])
     unet.eval()
     print(f"Successfully loaded checkpoint from epoch {checkpoint.get('epoch', 'N/A')}.")
+
+    start_time = time.time()
     
     x_0_padded, sinogram, x_sirt_vis, x_recon_vis = process_and_reconstruct(
         unet, test_file, acquisition_config, device
     )
+
+    end_time = time.time()
+
+    print(f"Inference time: {end_time-start_time}s")
 
     plot_results(x_0_padded, sinogram, x_sirt_vis, x_recon_vis, max(acquisition_config))
 
@@ -255,5 +284,5 @@ if __name__ == "__main__":
     CHECKPOINT = os.path.join(CONFIG["training"]["output_dir"], "cDDPM_v2.pt")
     TEST_FILE = r"./assets/rect_oval.mrc" #r".\cDDPM_v2\dataset\synthetic_raw\synthetic_sino_0000.mrc"
     ACQUISITION_CONFIG = np.arange(-30, 31, 5) # specific missing wedge and projection setup
-    
+
     run_inference(CHECKPOINT, TEST_FILE, ACQUISITION_CONFIG)

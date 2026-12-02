@@ -8,7 +8,7 @@ from torch.utils.data import Dataset
 import mrcfile
 
 from cDDPM_v2.physics.operators import TomographyOperator, PyTorchTomographyOperator
-from cDDPM_v2.config import CONFIG
+from cDDPM_v2.config import CONFIG, get_ablation_config
 
 
 class TomographyDataset(Dataset):
@@ -21,7 +21,12 @@ class TomographyDataset(Dataset):
         
         # Directories
         data_dir = config["data"]["dataset_path"]
+
+        abl = get_ablation_config(config)
         self.sirt_dir = config["data"].get("sirt_dataset_path", "./cDDPM_v2/dataset/SIRT_dataset")
+        self.fbp_dir = config["data"].get("fbp_dataset_path", "./cDDPM_v2/dataset/FBP_dataset")
+        self.cond_dir = self.fbp_dir if abl["conditioning_type"] == "fbp" else self.sirt_dir
+
         csv_path = config["data"].get("csv_path", "./cDDPM_v2/dataset/sirt_configurations.csv")
         
         all_files = sorted(glob.glob(os.path.join(data_dir, "*.mrc")))
@@ -163,7 +168,7 @@ class TomographyDataset(Dataset):
         sirt_filename = f"{base_name}_cfg_{view_idx}.mrc"
         unc_filename = f"{base_name}_cfg_{view_idx}_unc.mrc"
         
-        sirt_path = os.path.join(self.sirt_dir, sirt_filename)
+        sirt_path = os.path.join(self.cond_dir, sirt_filename)
         unc_path = os.path.join(self.sirt_dir, unc_filename)
         
         with mrcfile.open(sirt_path, permissive=True) as mrc:

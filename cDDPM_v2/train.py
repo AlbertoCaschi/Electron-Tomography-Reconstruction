@@ -2,11 +2,13 @@ import os
 import csv
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR
 import torch.optim as optim
 from tqdm import tqdm
 
+from cDDPM_v2.config import get_ablation_config
 from cDDPM_v2.data.dataset import TomographyDataset
 from cDDPM_v2.models.unet import ConditionalUNet
 from cDDPM_v2.models.diffusion import GaussianDiffusion
@@ -22,6 +24,27 @@ def total_variation_loss(img):
     tv_w = torch.abs(img[:, :, :, 1:] - img[:, :, :, :-1]).mean(dim=[1, 2, 3])
     return tv_h + tv_w
 
+def compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base=0.03):
+    """Computes either standard MSE loss or Min-SNR weighted L1 + dynamic TV loss."""
+    if loss_type == "mse":
+        return F.mse_loss(x_0_pred, x_0)
+
+    elif loss_type == "l1+tv":
+        loss_l1_per_sample = torch.abs(x_0_pred - x_0).mean(dim=[1, 2, 3])
+
+        alpha_bar_t = diffusion.alphas_cumprod[t]
+        snr = alpha_bar_t / (1.0 - alpha_bar_t + 1e-8)
+        snr_weight = torch.clamp(snr, min=0.1, max=5.0)
+
+        loss_data = (snr_weight * loss_l1_per_sample).mean()
+
+        tv_per_sample = total_variation_loss(x_0_pred)
+        loss_tv = (lambda_tv_base * alpha_bar_t * tv_per_sample).mean()
+
+        return loss_data + loss_tv
+
+    else:
+        raise ValueError(f"Unsupported loss_type: '{loss_type}'. Choose 'l1+tv' or 'mse'.")
 
 def train_model(config):
 
@@ -61,6 +84,11 @@ def train_model(config):
     diffusion = GaussianDiffusion(config).to(device)
     
     optimizer = optim.AdamW(unet.parameters(), lr=config["training"]["learning_rate"], weight_decay=1e-4)
+
+    abl = get_ablation_config(config)
+    loss_type = abl["loss_type"]
+    output_dir = abl["output_dir"]
+    log_dir = abl["log_dir"]
 
     epochs = config["training"]["epochs"]
     warmup_epochs = config["training"].get("warmup_epochs", 5)
@@ -184,22 +212,7 @@ def train_model(config):
                 with torch.amp.autocast(device.type):
                     x_0_pred = unet(x_t, x_sirt_in, x_unc_in, t, acq_config_in)
                     
-                    # Standard L1 Loss per sample
-                    loss_l1_per_sample = torch.abs(x_0_pred - x_0).mean(dim=[1, 2, 3])
-
-                    # Apply Min-SNR weighting
-                    alpha_bar_t = diffusion.alphas_cumprod[t]
-                    snr = alpha_bar_t / (1.0 - alpha_bar_t + 1e-8)
-                    snr_weight = torch.clamp(snr, min=0.1, max=5.0)
-
-                    # Final Data Fidelity Loss
-                    loss_data = (snr_weight * loss_l1_per_sample).mean()
-                    
-                    # Dynamic Total Variation Loss
-                    tv_per_sample = total_variation_loss(x_0_pred)
-                    loss_tv = (lambda_tv_base * alpha_bar_t * tv_per_sample).mean()
-                    
-                    loss = (loss_data + loss_tv) / accum_steps
+                    loss = compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base)
                 
                 scaler.scale(loss).backward()
                 
@@ -236,18 +249,7 @@ def train_model(config):
                     with torch.amp.autocast(device.type):
                         x_0_pred = unet(x_t, x_sirt, x_unc, t, acq_config)
                         
-                        loss_l1_per_sample = torch.abs(x_0_pred - x_0).mean(dim=[1, 2, 3])
-
-                        alpha_bar_t = diffusion.alphas_cumprod[t]
-                        snr = alpha_bar_t / (1.0 - alpha_bar_t + 1e-8)
-                        snr_weight = torch.clamp(snr, min=0.1, max=5.0)
-
-                        loss_data = (snr_weight * loss_l1_per_sample).mean()
-                        
-                        tv_per_sample = total_variation_loss(x_0_pred)
-                        loss_tv = (lambda_tv_base * alpha_bar_t * tv_per_sample).mean()
-                        
-                        loss = loss_data + loss_tv
+                        loss = compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base)
                         
                     val_loss += loss.item()
                     
@@ -263,6 +265,7 @@ def train_model(config):
             checkpoint_data = {
                 'epoch': epoch,
                 'model_state_dict': unet.state_dict(),
+                'config' : config,
                 'optimizer_state_dict': optimizer.state_dict(),
                 'scheduler_state_dict': scheduler.state_dict(),
                 'train_loss': avg_train_loss,

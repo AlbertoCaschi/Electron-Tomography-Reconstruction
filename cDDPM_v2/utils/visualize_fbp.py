@@ -4,7 +4,6 @@ import matplotlib.pyplot as plt
 import mrcfile
 
 from cDDPM_v2.config import CONFIG
-# Note: Adjust the import if your file is named physics_operators.py instead of operators.py
 from cDDPM_v2.physics.operators import TomographyOperator
 
 def visualize_fbp(mrc_file_path):
@@ -52,5 +51,6 @@ def visualize_fbp(mrc_file_path):
 
 if __name__ == "__main__":
     # Point this to any .mrc file in your dataset
-    TEST_SINO_PATH = "./cDDPM_v2/dataset/synthetic_raw/synthetic_sino_0001.mrc"
+    # TEST_SINO_PATH = "./cDDPM_v2/dataset/test_data/catalyst.mrc"
+    TEST_SINO_PATH = "./cDDPM_v2/dataset/synthetic_raw/synthetic_sino_0014.mrc"
     visualize_fbp(TEST_SINO_PATH)
