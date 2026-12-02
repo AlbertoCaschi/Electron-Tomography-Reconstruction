@@ -6,7 +6,7 @@ import numpy as np
 import mrcfile
 from tqdm import tqdm
 
-from cDDPM_v2.config import CONFIG, get_ablation_config
+from cDDPM_v2.config import CONFIG
 from cDDPM_v2.physics.operators import PyTorchTomographyOperator, TomographyOperator
 
 

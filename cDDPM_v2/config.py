@@ -5,8 +5,8 @@ CONFIG = {
         "dataset_path": "./cDDPM_v2/dataset/synthetic_raw/",
         "noise_threshold" : 0.0,
         "image_dims": (368, 368),                          # 362x362 -> 368x368: the model can reduce dimensions properly (padding)
-        "train_samples": 40, #10000,
-        "val_samples": 10 #2500
+        "train_samples": 4, #10000,
+        "val_samples": 1 #2500
     },
 
     "acquisition": {
@@ -14,7 +14,7 @@ CONFIG = {
         "projection_bounds": (4, 20),                       # sample between 8 and 20 total views
         "max_step": 10,                                     # at least one projection each 10 degrees
         "min_step": 2,                                      # at most one projection each 2 degrees
-        "views_per_object": 3                               # the model is trained on each object 3 times per epoch (with different configurations)
+        "views_per_object": 2                               # the model is trained on each object 3 times per epoch (with different configurations)
     },
 
     "physics": {
@@ -55,7 +55,7 @@ CONFIG = {
         "vis_frequency" : 1,
         "output_dir": "./cDDPM_v2/checkpoints/",
         "log_dir": "./cDDPM_v2/logs/",
-        "resume_checkpoint": r"C:\Users\alberto.caschi\Desktop\Electron-Tomography-Reconstruction\cDDPM_v2\checkpoints\unet_checkpoint_interrupted.pt"
+        "resume_checkpoint": None
     },
 
     "inference" : {
@@ -74,11 +74,11 @@ CONFIG = {
         "ablations_dir" : "./cDDPM_v2/ablations/",
         "experiment_name" : "baseline",
         "conditioning_type" : "fbp",                   # "sirt"  |   "fbp"
-        "use_acq_configs" : True,                       # "True"  |   "False"
-        "use_uncertainty_map" : True,                   # "True"  |   "False"
-        "loss_type" : "l1+tv",                          # "l1+tv" |   "mse"
-        "CFG_guidance_scale" : 1.5,                     #   1.5   |   1.0
-        "projector_guidance_lambda" : 0.5               #   0.5   |   0.0
+        "use_acq_configs" : False,                       # "True"  |   "False"
+        "use_uncertainty_map" : False,                   # "True"  |   "False"
+        "loss_type" : "mse",                          # "l1+tv" |   "mse"
+        "CFG_guidance_scale" : 1.0,                     #   1.5   |   1.0
+        "projector_guidance_lambda" : 0.0               #   0.5   |   0.0
     }
 }
 

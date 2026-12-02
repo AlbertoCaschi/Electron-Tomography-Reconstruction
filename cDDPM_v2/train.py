@@ -90,6 +90,9 @@ def train_model(config):
     output_dir = abl["output_dir"]
     log_dir = abl["log_dir"]
 
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+
     epochs = config["training"]["epochs"]
     warmup_epochs = config["training"].get("warmup_epochs", 5)
     base_lr = config["training"]["learning_rate"]
@@ -126,8 +129,6 @@ def train_model(config):
 
     save_freq = config["training"]["save_frequency"]
     vis_freq = config["training"].get("vis_frequency", 1)
-    output_dir = config["training"]["output_dir"]
-    log_dir = config["training"]["log_dir"]
     num_timesteps = config["diffusion"]["num_timesteps"]
     resume_path = config["training"].get("resume_checkpoint", None)
     
@@ -212,7 +213,7 @@ def train_model(config):
                 with torch.amp.autocast(device.type):
                     x_0_pred = unet(x_t, x_sirt_in, x_unc_in, t, acq_config_in)
                     
-                    loss = compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base)
+                    loss = compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base) / accum_steps
                 
                 scaler.scale(loss).backward()
                 

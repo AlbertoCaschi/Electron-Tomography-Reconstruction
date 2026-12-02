@@ -159,7 +159,7 @@ class GaussianDiffusion(nn.Module):
             and angles is not None
             and projector_guidance_lambda > 0.0
             ):
-            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=CONFIG["inference"]["projector_guidance_lambda"])
+            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=projector_guidance_lambda)
         
         posterior_mean_coef1_t = _extract(self.posterior_mean_coef1, t, x_t.shape)
         posterior_mean_coef2_t = _extract(self.posterior_mean_coef2, t, x_t.shape)
@@ -215,7 +215,7 @@ class GaussianDiffusion(nn.Module):
             and angles is not None
             and projector_guidance_lambda > 0.0
             ):
-            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=CONFIG["inference"]["projector_guidance_lambda"])
+            x_0_pred = apply_projector_guidance(x_0_pred, true_sinogram, physics_op, angles, lambda_step=projector_guidance_lambda)
             
         # Extract correct cumulative alpha products for step t and t_prev
         alpha_bar_t = _extract(self.alphas_cumprod, t, x_t.shape)
