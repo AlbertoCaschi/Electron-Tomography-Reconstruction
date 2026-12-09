@@ -10,8 +10,8 @@ CONFIG = {
     },
 
     "acquisition": {
-        "tilt_bounds": (8, 40),                             # sample a max tilt between +/- 8 and 40
-        "projection_bounds": (4, 20),                       # sample between 8 and 20 total views
+        "tilt_bounds": (8, 50),                             # sample a max tilt between +/- 8 and 40
+        "projection_bounds": (8, 20),                       # sample between 8 and 20 total views
         "max_step": 10,                                     # at least one projection each 10 degrees
         "min_step": 2,                                      # at most one projection each 2 degrees
         "views_per_object": 2                               # the model is trained on each object 3 times per epoch (with different configurations)
@@ -31,7 +31,7 @@ CONFIG = {
         "out_channels": 1,                                  # model predicts the single-channel final image
         "base_channels": 64,                                # feature map resolution
         "channel_multipliers": (1, 2, 4, 8),                # multipliers for U-Net downsampling blocks
-        "attention_resolutions": (16, 8),                   # spatial resolutions at which cross-attention is applied
+        #"attention_resolutions": (16, 8),                   # spatial resolutions at which cross-attention is applied
     },
 
     "diffusion": {
@@ -41,13 +41,13 @@ CONFIG = {
 
     "training": {
         "num_workers" : 4,
-        "epochs": 45,
+        "epochs": 4,
         "batch_size": 1,
-        "gradient_accumulation_steps": 32,                  # effective batch size = batch_size * grad. accumulation steps
+        "gradient_accumulation_steps": 4,                  # effective batch size = batch_size * grad. accumulation steps
         "use_gradient_clipping" : True,                     # avoid exploding gradients
         "lr_schedule" : "linear",
         "learning_rate": 1e-4,  
-        "warmup_epochs": 4, 
+        "warmup_epochs": 1, 
         "min_lr": 1e-6,                                     # minimum LR at the end of decay
         "cfg_prob": 0.1,
         "guidance_scale": 1.5,
@@ -67,18 +67,24 @@ CONFIG = {
     },
 
 
-
     "DO_ABLATIONS" : True,
 
     "ablations" : {                                 # FIRST OPTION: FULL SYSTEM
         "ablations_dir" : "./cDDPM_v2/ablations/",
-        "experiment_name" : "baseline",
-        "conditioning_type" : "fbp",                   # "sirt"  |   "fbp"
-        "use_acq_configs" : False,                       # "True"  |   "False"
-        "use_uncertainty_map" : False,                   # "True"  |   "False"
-        "loss_type" : "mse",                          # "l1+tv" |   "mse"
-        "CFG_guidance_scale" : 1.0,                     #   1.5   |   1.0
-        "projector_guidance_lambda" : 0.0               #   0.5   |   0.0
+        #"experiment_name" : "01_minimal_baseline",
+        #"experiment_name" : "02_plus_sirt",
+        #"experiment_name" : "03_plus_acq_config",
+        #"experiment_name" : "04_plus_uncertainty",
+        #"experiment_name" : "05_plus_l1_tv",
+        # TRAINING NOT NEEDED
+        #"experiment_name" : "06_plus_cfg",
+        #"experiment_name" : "07_full_system_projector",
+        "conditioning_type" : "sirt",                     # "sirt"  |   "fbp"
+        "use_acq_configs" : True,                         #  True   |   False
+        "use_uncertainty_map" : True,                     #  True   |   False
+        "loss_type" : "l1+tv",                              # "l1+tv" |   "mse"
+        "CFG_guidance_scale" : 1.0,                       #   1.5   |   1.0
+        "projector_guidance_lambda" : 0.0                 #   0.5   |   0.0
     }
 }
 

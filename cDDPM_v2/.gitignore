@@ -5,6 +5,9 @@ dataset/synthetic_raw/
 dataset/SIRT_dataset/
 dataset/FBP_dataset/
 dataset/SIRT_configurations.csv
+ablations/data/
+ablations/results/
+ablations/[0-9]*/
 logs/
 
 # --- Virtual environments ---
