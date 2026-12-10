@@ -94,7 +94,7 @@ SENSITIVITY_STUDIES = {
             },
             {
                 "name": "ch_96",
-                "checkpoint": os.path.join(SENSITIVITY_ROOT, "network_size", "ch_96", "checkpoints", "unet_checkpoint_best.pt"),
+                "checkpoint": os.path.join(SENSITIVITY_ROOT, "02_network_size", "ch_96", "checkpoints", "unet_checkpoint_best.pt"),
                 "overrides": {"ablations.CFG_guidance_scale": 1.5, "ablations.projector_guidance_lambda": 0.5},
             },
         ],

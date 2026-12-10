@@ -69,25 +69,26 @@ CONFIG = {
     },
 
 
-    "DO_ABLATIONS" : True,
+    "DO_ABLATIONS" : False,
 
-    "ablations" : {                                 # FIRST OPTION: FULL SYSTEM
+    "ablations" : {
         "ablations_dir" : "./cDDPM_v2/ablations/",
-        #"experiment_name" : "01_minimal_baseline",
+        "experiment_name" : "01_minimal_baseline",
         #"experiment_name" : "02_plus_sirt",
         #"experiment_name" : "03_plus_acq_config",
         #"experiment_name" : "04_plus_uncertainty",
-        "experiment_name" : "05_plus_l1_tv",
+        #"experiment_name" : "05_plus_l1_tv",
         
         # TRAINING NOT NEEDED
         #"experiment_name" : "06_plus_cfg",
         #"experiment_name" : "07_full_system_projector",
-        "conditioning_type" : "sirt",                     # "sirt"  |   "fbp"
-        "use_acq_configs" : True,                         #  True   |   False
-        "use_uncertainty_map" : True,                     #  True   |   False
-        "loss_type" : "mse",                              # "l1+tv" |   "mse"
-        "CFG_guidance_scale" : 1.0,                       #   1.5   |   1.0
-        "projector_guidance_lambda" : 0.0,                #   0.5   |   0.0
+                                                        # FIRST OPTION: FULL SYSTEM
+        "conditioning_type" : "fbp",                       # "sirt"  |   "fbp"
+        "use_acq_configs" : False,                         #  True   |   False
+        "use_uncertainty_map" : False,                     #  True   |   False
+        "loss_type" : "mse",                               # "l1+tv" |   "mse"
+        "CFG_guidance_scale" : 1.0,                        #   1.5   |   1.0
+        "projector_guidance_lambda" : 0.0,                 #   0.5   |   0.0
 
          
         # SENSITIVITY
