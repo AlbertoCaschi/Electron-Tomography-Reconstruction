@@ -4,7 +4,6 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 import mrcfile
-from skimage.transform import iradon_sart
 
 from cDDPM_v2.config import CONFIG, get_ablation_config
 from cDDPM_v2.physics.operators import TomographyOperator, PyTorchTomographyOperator
@@ -260,10 +259,22 @@ class AblationTestDataset(Dataset):
                 )
             x_cond_np = np.clip(x_cond_np, a_min=0.0, a_max=None)
         else:
-            x_cond_np = None
-            for _ in range(self.sirt_iterations):
-                x_cond_np = iradon_sart(
-                    limited_sino_np, theta=self.angles_deg, image=x_cond_np
+            if self.use_gpu:
+                x_cond_np = (
+                    self.physics_operator.sirt(
+                        limited_sino_tensor,
+                        self.angles_deg,
+                        num_iterations=self.sirt_iterations,
+                    )
+                    .squeeze()
+                    .cpu()
+                    .numpy()
+                )
+            else:
+                x_cond_np = self.physics_operator.sirt(
+                    limited_sino_np,
+                    self.angles_deg,
+                    num_iterations=self.sirt_iterations,
                 )
 
         x_cond_np = center_crop_np(x_cond_np, self.target_h, self.target_w)

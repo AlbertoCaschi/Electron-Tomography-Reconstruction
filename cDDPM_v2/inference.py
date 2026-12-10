@@ -5,7 +5,6 @@ import matplotlib.pyplot as plt
 import mrcfile
 import time
 from PIL import Image
-from skimage.transform import radon, iradon_sart
 
 from cDDPM_v2.config import CONFIG, get_ablation_config
 from cDDPM_v2.physics.operators import TomographyOperator, PyTorchTomographyOperator
@@ -99,20 +98,34 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     # Forward project for conditioning
     sinogram_compute_np = radon(x_0_padded, theta=acquisition_config, circle=True)
 
+    # Forward project for conditioning
+    if use_gpu:
+        x_0_padded_tensor = torch.from_numpy(x_0_padded).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
+        sinogram_compute_tensor = physics_operator.forward_project(x_0_padded_tensor, acquisition_config)
+        sinogram_compute_np = sinogram_compute_tensor.squeeze().cpu().numpy()
+        true_sinogram_pass = sinogram_compute_tensor
+    else:
+        sinogram_compute_np = physics_operator.forward_project(x_0_padded, acquisition_config)
+        true_sinogram_pass = sinogram_compute_np
+
     if cond_type == "fbp":
         print("Generating FBP condition...")
         if use_gpu:
-            sino_t = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
-            x_cond_np = physics_operator.filtered_back_project(sino_t, acquisition_config).squeeze().cpu().numpy()
+            x_cond_np = physics_operator.filtered_back_project(sinogram_compute_tensor, acquisition_config).squeeze().cpu().numpy()
         else:
             x_cond_np = physics_operator.filtered_back_project(sinogram_compute_np, acquisition_config)
         x_cond_np = np.clip(x_cond_np, a_min=0.0, a_max=None)
     else:
         iterations = CONFIG["physics"]["SIRT_iterations"]
         print(f"Generating SIRT condition ({iterations} iterations)...")
-        x_cond_np = None
-        for _ in range(iterations):
-            x_cond_np = iradon_sart(sinogram_compute_np, theta=acquisition_config, image=x_cond_np)
+        if use_gpu:
+            x_cond_np = physics_operator.sirt(
+                sinogram_compute_tensor, acquisition_config, num_iterations=iterations
+            ).squeeze().cpu().numpy()
+        else:
+            x_cond_np = physics_operator.sirt(
+                sinogram_compute_np, acquisition_config, num_iterations=iterations
+            )
 
     x_cond_np = center_crop(x_cond_np, target_h, target_w)
     x_cond_np = np.ascontiguousarray(x_cond_np, dtype=np.float32)
@@ -121,7 +134,7 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     current_max_tilt = np.abs(acquisition_config).max()
     num_projections = len(acquisition_config)
     acq_config_tensor = torch.tensor([current_max_tilt, num_projections], dtype=torch.float32).unsqueeze(0).to(device)
-
+    
     true_sinogram_pass = (
         torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
         if use_gpu else sinogram_compute_np
@@ -130,7 +143,6 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     # Uncertainty Map
     if abl["use_uncertainty_map"]:
         if use_gpu:
-            sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
             b_maps = []
             for i in range(num_projections):
                 angle = torch.tensor([acquisition_config[i]], device=device, dtype=torch.float32)
@@ -147,7 +159,6 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
             var_min, var_max = variance_map.min(), variance_map.max()
             u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else torch.zeros_like(variance_map)
             uncertainty_tensor = (u_map * 2.0) - 1.0 
-            true_sinogram_pass = sinogram_compute_tensor
         else:
             b_maps = []
             for i in range(num_projections):
@@ -162,7 +173,6 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
             var_min, var_max = variance_map.min(), variance_map.max()
             u_map = (variance_map - var_min) / (var_max - var_min) if (var_max - var_min > 1e-8) else np.zeros_like(variance_map)
             uncertainty_tensor = torch.from_numpy((u_map * 2.0) - 1.0).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
-            true_sinogram_pass = sinogram_compute_np
 
     else:
         # Dummy tensor

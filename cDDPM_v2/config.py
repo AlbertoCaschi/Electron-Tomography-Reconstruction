@@ -1,5 +1,7 @@
 import os
 
+USE_GPU = True
+
 CONFIG = {
     "data": {
         "dataset_path": "./cDDPM_v2/dataset/synthetic_raw/",
@@ -22,8 +24,8 @@ CONFIG = {
         "geometry_type": "parallel",                        # standard 2D ET
         "backend": "skimage",           
         "raw_angles" : (-90, 90, 1),                        # sinogram angles and step
-        "SIRT_iterations" : 50,
-        "use_gpu" : True
+        "SIRT_iterations" : 50 if USE_GPU else 15,
+        "use_gpu" : USE_GPU
     },          
 
     "model": {          
@@ -31,7 +33,6 @@ CONFIG = {
         "out_channels": 1,                                  # model predicts the single-channel final image
         "base_channels": 64,                                # feature map resolution
         "channel_multipliers": (1, 2, 4, 8),                # multipliers for U-Net downsampling blocks
-        #"attention_resolutions": (16, 8),                   # spatial resolutions at which cross-attention is applied
     },
 
     "diffusion": {

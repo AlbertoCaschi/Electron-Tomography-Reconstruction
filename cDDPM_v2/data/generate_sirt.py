@@ -4,7 +4,6 @@ import csv
 import torch
 import numpy as np
 import mrcfile
-from skimage.transform import iradon_sart
 from tqdm import tqdm
 
 from cDDPM_v2.config import CONFIG
@@ -128,17 +127,26 @@ def generate_limited_sirt_dataset(
             # Creates the exact array with the angle of each projection e.g. [-60, -57, ..., 60]
             angles_deg = np.linspace(-max_tilt, max_tilt, num_proj)
             
-            # Forward Project on GPU
+            # Forward Project & Compute SIRT Reconstruction
             if use_gpu:
                 limited_sinogram_tensor = physics_operator.forward_project(x_0_standardized_tensor, angles_deg)
-                limited_sinogram = limited_sinogram_tensor.squeeze().cpu().numpy()
+                reconstruction = (
+                    physics_operator.sirt(
+                        limited_sinogram_tensor,
+                        angles_deg,
+                        num_iterations=iterations
+                    )
+                    .squeeze()
+                    .cpu()
+                    .numpy()
+                )
             else:
                 limited_sinogram = physics_operator.forward_project(x_0_standardized, angles_deg)
-            
-            ## Compute SIRT Reconstruction
-            reconstruction = None
-            for _ in range(iterations):
-                reconstruction = iradon_sart(limited_sinogram, theta=angles_deg, image=reconstruction)
+                reconstruction = physics_operator.sirt(
+                    limited_sinogram,
+                    angles_deg,
+                    num_iterations=iterations
+                )
                 
             ## Compute the uncertainty map
             b_maps = []
