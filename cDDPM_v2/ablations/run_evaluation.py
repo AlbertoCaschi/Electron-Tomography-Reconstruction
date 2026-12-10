@@ -46,22 +46,34 @@ EXPERIMENTS = [
     {
         "name": "01_minimal_baseline",
         "checkpoint": os.path.join(ABLATIONS_ROOT, "01_minimal_baseline", "checkpoints", "unet_checkpoint_best.pt"),
-        "overrides": {},
+        "overrides": {
+            "ablations.CFG_guidance_scale": 1.0,
+            "ablations.projector_guidance_lambda": 0.0,
+        },
     },
     {
         "name": "02_plus_sirt",
         "checkpoint": os.path.join(ABLATIONS_ROOT, "02_plus_sirt", "checkpoints", "unet_checkpoint_best.pt"),
-        "overrides": {},
+        "overrides": {
+            "ablations.CFG_guidance_scale": 1.0,
+            "ablations.projector_guidance_lambda": 0.0,
+        },
     },
     {
         "name": "03_plus_acq_config",
         "checkpoint": os.path.join(ABLATIONS_ROOT, "03_plus_acq_config", "checkpoints", "unet_checkpoint_best.pt"),
-        "overrides": {},
+        "overrides": {
+            "ablations.CFG_guidance_scale": 1.0,
+            "ablations.projector_guidance_lambda": 0.0,
+        },
     },
     {
         "name": "04_plus_uncertainty",
         "checkpoint": os.path.join(ABLATIONS_ROOT, "04_plus_uncertainty", "checkpoints", "unet_checkpoint_best.pt"),
-        "overrides": {},
+        "overrides": {
+            "ablations.CFG_guidance_scale": 1.0,
+            "ablations.projector_guidance_lambda": 0.0,
+        },
     },
     {
         "name": "05_plus_l1_tv",

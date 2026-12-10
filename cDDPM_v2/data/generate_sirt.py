@@ -4,7 +4,7 @@ import csv
 import torch
 import numpy as np
 import mrcfile
-from skimage.transform import radon, iradon, iradon_sart
+from skimage.transform import iradon_sart
 from tqdm import tqdm
 
 from cDDPM_v2.config import CONFIG
@@ -138,8 +138,6 @@ def generate_limited_sirt_dataset(
             ## Compute SIRT Reconstruction
             reconstruction = None
             for _ in range(iterations):
-                # Note: iradon_sart is a CPU scikit-image function. 
-                # This will always be a CPU bottleneck unless a custom PyTorch SART is written.
                 reconstruction = iradon_sart(limited_sinogram, theta=angles_deg, image=reconstruction)
                 
             ## Compute the uncertainty map

@@ -123,14 +123,14 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     acq_config_tensor = torch.tensor([current_max_tilt, num_projections], dtype=torch.float32).unsqueeze(0).to(device)
 
     true_sinogram_pass = (
-        torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
+        torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
         if use_gpu else sinogram_compute_np
     )
 
     # Uncertainty Map
     if abl["use_uncertainty_map"]:
         if use_gpu:
-            sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device)
+            sinogram_compute_tensor = torch.from_numpy(sinogram_compute_np).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)
             b_maps = []
             for i in range(num_projections):
                 angle = torch.tensor([acquisition_config[i]], device=device, dtype=torch.float32)

@@ -24,7 +24,7 @@ def total_variation_loss(img):
     tv_w = torch.abs(img[:, :, :, 1:] - img[:, :, :, :-1]).mean(dim=[1, 2, 3])
     return tv_h + tv_w
 
-def compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base=0.03):
+def compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base):
     """Computes either standard MSE loss or Min-SNR weighted L1 + dynamic TV loss."""
     if loss_type == "mse":
         return F.mse_loss(x_0_pred, x_0)
@@ -174,7 +174,7 @@ def train_model(config):
     scaler = torch.amp.GradScaler('cuda', enabled=is_cuda)
     
     # TV Loss Base Weight
-    lambda_tv_base = 0.03
+    lambda_tv_base = abl["tv_weight"]
 
     try:
         for epoch in range(start_epoch, epochs + 1):
@@ -261,6 +261,10 @@ def train_model(config):
             with open(csv_log_path, mode='a', newline='') as f:
                 writer = csv.writer(f)
                 writer.writerow([epoch, avg_train_loss, current_val_loss])
+
+            is_best = current_val_loss < best_val_loss
+            if is_best:
+                best_val_loss = current_val_loss
             
             # create checkpoint
             checkpoint_data = {
@@ -277,8 +281,7 @@ def train_model(config):
             if epoch % save_freq == 0 or epoch == epochs:
                 torch.save(checkpoint_data, os.path.join(output_dir, f"unet_checkpoint_epoch_{epoch}.pt"))
             
-            if current_val_loss < best_val_loss:
-                best_val_loss = current_val_loss
+            if is_best:
                 torch.save(checkpoint_data, os.path.join(output_dir, "unet_checkpoint_best.pt"))
                 print(f"--> New best model saved! (Val Loss: {best_val_loss:.6f})")
 

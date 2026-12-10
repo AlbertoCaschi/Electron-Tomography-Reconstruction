@@ -14,20 +14,20 @@ class ConditionalUNet(nn.Module):
         abl = get_ablation_config(config)
         self.use_acq_configs = abl["use_acq_configs"]
         self.use_uncertainty_map = abl["use_uncertainty_map"]
+        self.base_channels = abl["base_channels"]
 
         model_cfg = config["model"]
         in_channels = model_cfg.get("in_channels", 3) if self.use_uncertainty_map else model_cfg.get("in_channels", 3)-1
         out_channels = model_cfg.get("out_channels", 1)
-        base_channels = model_cfg.get("base_channels", 64)
         channel_multipliers = model_cfg.get("channel_multipliers", (1, 2, 4, 8))
 
         self.max_tilt = float(config["acquisition"]["tilt_bounds"][1])
         self.max_proj = float(config["acquisition"]["projection_bounds"][1])
 
-        block_out_channels = tuple([base_channels * m for m in channel_multipliers])
+        block_out_channels = tuple([self.base_channels * m for m in channel_multipliers])
 
         # the internal time embedding dimension is base_channels * 4
-        time_embed_dim = base_channels * 4
+        time_embed_dim = self.base_channels * 4
 
         # For ablations
         if self.use_acq_configs:
