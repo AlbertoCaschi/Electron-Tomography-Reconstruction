@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 from tqdm import tqdm
+import sys
 import shlex
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 from skimage.filters import threshold_otsu
@@ -21,9 +22,6 @@ from cDDPM_v2.ablations.ablation_dataset import (
 )
 
 
-# =============================================================================
-# EXPERIMENT REGISTRY (Ordered Progressive Ablation Ladder)
-# =============================================================================
 ABLATIONS_ROOT = CONFIG["ablations"]["ablations_dir"]
 
 
@@ -101,10 +99,6 @@ EXPERIMENTS = [
     },
 ]
 
-
-# =============================================================================
-# UTILITIES
-# =============================================================================
 def set_deterministic_seed(seed):
     """Sets identical random seeds across CPU and GPU for paired noise priors."""
     np.random.seed(seed)
@@ -133,10 +127,6 @@ def apply_nested_overrides(config, overrides):
         target[keys[-1]] = value
     return cfg
 
-
-# =============================================================================
-# ROI BOUNDING BOX & METRICS
-# =============================================================================
 def compute_gt_roi_bbox(gt_01, threshold=0.05, margin=12, min_size=16, min_obj_pixels=16):
     """
     Computes a deterministic bounding box (y_min, y_max, x_min, x_max) strictly from
@@ -154,7 +144,7 @@ def compute_gt_roi_bbox(gt_01, threshold=0.05, margin=12, min_size=16, min_obj_p
 
     mask = gt_01 > thr
     if np.any(mask):
-        cleaned = remove_small_objects(mask, min_size=min_obj_pixels)
+        cleaned = remove_small_objects(mask, min_size=min_obj_pixels-1)
         if np.any(cleaned):
             mask = cleaned
 
@@ -189,9 +179,7 @@ def compute_r_factor(sino_true, sino_recon):
     return float(num / denom)
 
 
-# =============================================================================
-# PHASE 1: PER-EXPERIMENT, PER-REGIME EVALUATION
-# =============================================================================
+
 def evaluate_experiment(
     exp_entry,
     regime_name,
@@ -356,9 +344,8 @@ def evaluate_experiment(
     return per_sample_csv
 
 
-# =============================================================================
-# CLI ENTRYPOINT
-# =============================================================================
+# CLI
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Phase 1: Ablation Inference & Per-Sample Metric Computation")
     parser.add_argument(
@@ -473,24 +460,28 @@ def main(cli_args=None):
 
 if __name__ == "__main__":
 
-    #"experiment_name" : "01_minimal_baseline",
-    #"experiment_name" : "02_plus_sirt",
-    #"experiment_name" : "03_plus_acq_config",
-    #"experiment_name" : "04_plus_uncertainty",
-    #"experiment_name" : "05_plus_l1_tv",
-    #"experiment_name" : "06_plus_cfg",
-    #"experiment_name" : "07_full_system_projector"
+    if len(sys.argv) > 1:
+        main()
+    else:
 
-    main("""
-        --exp 01_minimal_baseline 02_plus_sirt 03_plus_acq_config
-              04_plus_uncertainty 05_plus_l1_tv 06_plus_cfg
-              07_full_system_projector
-        --regime all
-        --overwrite
-        --max-samples 5
-        --sampler ddim
-        --ddim-steps 50
-        --seed 42
-        --roi-threshold 0
-        --roi-margin 15
-        """)
+        #"experiment_name" : "01_minimal_baseline",
+        #"experiment_name" : "02_plus_sirt",
+        #"experiment_name" : "03_plus_acq_config",
+        #"experiment_name" : "04_plus_uncertainty",
+        #"experiment_name" : "05_plus_l1_tv",
+        #"experiment_name" : "06_plus_cfg",
+        #"experiment_name" : "07_full_system_projector"
+
+        main("""
+            --exp 01_minimal_baseline 02_plus_sirt 03_plus_acq_config
+                04_plus_uncertainty 05_plus_l1_tv 06_plus_cfg
+                07_full_system_projector
+            --regime all
+            --overwrite
+            --max-samples 5
+            --sampler ddim
+            --ddim-steps 50
+            --seed 42
+            --roi-threshold 0
+            --roi-margin 15
+            """)

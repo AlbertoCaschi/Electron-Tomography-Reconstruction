@@ -9,9 +9,6 @@ from scipy.stats import wilcoxon
 from cDDPM_v2.config import CONFIG
 
 
-# =============================================================================
-# CONFIGURATION
-# =============================================================================
 ABLATIONS_ROOT = CONFIG["ablations"]["ablations_dir"]
 RESULTS_DIR = os.path.join(ABLATIONS_ROOT, "results")
 
@@ -45,9 +42,6 @@ HIGHER_IS_BETTER = {
 }
 
 
-# =============================================================================
-# STATISTICAL HELPERS
-# =============================================================================
 def holm_bonferroni_correction(p_values):
     """
     Step-down Holm-Bonferroni correction.
@@ -84,9 +78,6 @@ def run_paired_wilcoxon(vals_a, vals_b):
     return float(stat), float(p_val)
 
 
-# =============================================================================
-# PER-REGIME AGGREGATION & STATISTICAL TESTING
-# =============================================================================
 def analyze_regime(regime_name, experiment_names):
     """
     Reads <regime>_per_sample.csv for all available experiments, saves:
@@ -215,9 +206,7 @@ def analyze_regime(regime_name, experiment_names):
     return summary_df
 
 
-# =============================================================================
-# CLI ENTRYPOINT
-# =============================================================================
+# CLI
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Phase 2: Ablation Aggregation & Statistical Testing")
     parser.add_argument(

@@ -7,6 +7,7 @@ from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR
 import torch.optim as optim
 from tqdm import tqdm
+import warnings
 
 from cDDPM_v2.config import get_ablation_config
 from cDDPM_v2.data.dataset import TomographyDataset
@@ -47,6 +48,8 @@ def compute_loss(x_0_pred, x_0, t, diffusion, loss_type, lambda_tv_base):
         raise ValueError(f"Unsupported loss_type: '{loss_type}'. Choose 'l1+tv' or 'mse'.")
 
 def train_model(config):
+
+    warnings.filterwarnings("ignore", category=UserWarning, module="torch.optim.lr_scheduler")
 
     # Device
     if torch.cuda.is_available():
@@ -304,6 +307,7 @@ def train_model(config):
         torch.save({
             'epoch': completed_epoch,
             'model_state_dict': unet.state_dict(),
+            'config' : config,
             'optimizer_state_dict': optimizer.state_dict(),
             'scheduler_state_dict': scheduler.state_dict(),
             'val_loss': current_val_loss,

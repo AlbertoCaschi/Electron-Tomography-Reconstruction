@@ -27,9 +27,6 @@ from cDDPM_v2.ablations.run_evaluation import (
 )
 
 
-# =============================================================================
-# PATHS & SENSITIVITY STUDY REGISTRY
-# =============================================================================
 ABLATIONS_ROOT = CONFIG["ablations"]["ablations_dir"]
 SENSITIVITY_ROOT = os.path.join(os.path.dirname(ABLATIONS_ROOT), "sensitivity")
 
@@ -40,9 +37,9 @@ FULL_CKPT = r"C:\Users\alberto.caschi\Desktop\Electron-Tomography-Reconstruction
 #)
 
 SENSITIVITY_STUDIES = {
-    # -------------------------------------------------------------------------
+
     # Study 1: Sampler & Step Count (Inference-time)
-    # -------------------------------------------------------------------------
+
     "01_sampler": {
         "default_regimes": ["standard"],
         "reference": "ddpm_1000",
@@ -73,9 +70,9 @@ SENSITIVITY_STUDIES = {
             ],
         ],
     },
-    # -------------------------------------------------------------------------
+
     # Study 2: Network Size / Base Channels (Training-time)
-    # -------------------------------------------------------------------------
+
     "02_network_size": {
         "default_regimes": ["standard", "sparse_view", "degraded", "extreme_wedge", "worst_case"],
         "reference": "ch_64",
@@ -99,9 +96,9 @@ SENSITIVITY_STUDIES = {
             },
         ],
     },
-    # -------------------------------------------------------------------------
+
     # Study 3: Total Variation (TV) Loss Weight (Training-time)
-    # -------------------------------------------------------------------------
+
     "03_tv_weight": {
         "default_regimes": ["standard", "sparse_view", "degraded", "extreme_wedge", "worst_case"],
         "reference": "tv_1e-3",
@@ -116,9 +113,9 @@ SENSITIVITY_STUDIES = {
             for label in ["tv_0.0", "tv_1e-4", "tv_1e-3", "tv_1e-2"]
         ],
     },
-    # -------------------------------------------------------------------------
+
     # Study 4: CFG Guidance Scale (Inference-time, projector off to isolate CFG)
-    # -------------------------------------------------------------------------
+
     "04_cfg_scale": {
         "default_regimes": ["standard", "sparse_view", "degraded", "extreme_wedge", "worst_case"],
         "reference": "cfg_1.5",
@@ -136,9 +133,9 @@ SENSITIVITY_STUDIES = {
             for scale in [1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
         ],
     },
-    # -------------------------------------------------------------------------
+
     # Study 5: Projector Guidance Scale Lambda (Inference-time)
-    # -------------------------------------------------------------------------
+
     "05_projector_lambda": {
         "default_regimes": ["standard", "sparse_view", "degraded", "extreme_wedge", "worst_case"],
         "reference": "proj_0.5",
@@ -159,9 +156,7 @@ SENSITIVITY_STUDIES = {
 }
 
 
-# =============================================================================
-# PHASE 1: PER-VARIANT, PER-REGIME SENSITIVITY EVALUATION
-# =============================================================================
+
 def evaluate_variant(
     study_name,
     study_cfg,
@@ -382,9 +377,7 @@ def evaluate_variant(
     return per_sample_csv
 
 
-# =============================================================================
-# CLI ENTRYPOINT
-# =============================================================================
+# CLI
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Phase 1: Sensitivity Study Inference & Metrics")
     parser.add_argument(

@@ -9,9 +9,6 @@ from scipy.stats import wilcoxon
 from cDDPM_v2.config import CONFIG
 
 
-# =============================================================================
-# CONFIGURATION (Keep in sync with run_sensitivity.py)
-# =============================================================================
 ABLATIONS_ROOT = CONFIG["ablations"]["ablations_dir"]
 SENSITIVITY_ROOT = os.path.join(os.path.dirname(ABLATIONS_ROOT), "sensitivity")
 RESULTS_DIR = os.path.join(SENSITIVITY_ROOT, "results")
@@ -57,10 +54,6 @@ HIGHER_IS_BETTER = {
     "r_factor": False,
 }
 
-
-# =============================================================================
-# STATISTICAL HELPERS
-# =============================================================================
 def holm_bonferroni_correction(p_values):
     """Step-down Holm-Bonferroni correction returning adjusted p-values in original order."""
     p_arr = np.asarray(p_values, dtype=np.float64)
@@ -92,9 +85,6 @@ def run_paired_wilcoxon(vals_ref, vals_var):
     return float(stat), float(p_val)
 
 
-# =============================================================================
-# PER-STUDY, PER-REGIME ANALYSIS
-# =============================================================================
 def analyze_study_regime(study_name, regime_name):
     meta = STUDY_METADATA[study_name]
     ref_name = meta["reference"]
@@ -242,9 +232,7 @@ def analyze_study_regime(study_name, regime_name):
     return summary_df
 
 
-# =============================================================================
-# CLI ENTRYPOINT
-# =============================================================================
+# CLI
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Phase 2: Sensitivity Aggregation & Statistical Testing")
     parser.add_argument(

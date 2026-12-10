@@ -44,7 +44,6 @@ def center_crop(image, target_h, target_w):
 
 def process_and_reconstruct(unet, test_file, acquisition_config, device):
     """Handles the core data pipeline, physics operations, and model sampling."""
-    from skimage.transform import radon, iradon_sart
     
     use_gpu = CONFIG["physics"].get("use_gpu", False)
     
@@ -95,9 +94,6 @@ def process_and_reconstruct(unet, test_file, acquisition_config, device):
     abl = get_ablation_config(CONFIG)
     cond_type = abl["conditioning_type"]
     
-    # Forward project for conditioning
-    sinogram_compute_np = radon(x_0_padded, theta=acquisition_config, circle=True)
-
     # Forward project for conditioning
     if use_gpu:
         x_0_padded_tensor = torch.from_numpy(x_0_padded).unsqueeze(0).unsqueeze(0).to(device, dtype=torch.float32)

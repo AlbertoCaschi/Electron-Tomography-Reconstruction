@@ -92,8 +92,8 @@ CONFIG = {
 
          
         # SENSITIVITY
-        "base_channels" : 64,
-        "tv_weight" : 0.03
+        "base_channels" : 32,
+        "tv_weight" : 0.0
     }
 }
 
